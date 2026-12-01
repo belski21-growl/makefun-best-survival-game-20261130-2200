@@ -6,7 +6,7 @@
 
 A top-down 2D survival game: you are the Lantern Keeper of the Duskwood. Gather Ember Shards, Glowcaps, Moonwood and Resin, craft and raise three Beacon Shrines before the long night, and survive the spectral stag the Hollow — it hunts you harder as night falls. Raise all three shrines to kindle the Dawn Signal and win.
 
-The game is plain static files under `game/` (Canvas 2D, no library, no network request), played with keyboard and mouse, with a day/night cycle, health / hunger / lantern meters, a small inventory, gathering, crafting (Beacon Shrine, Moonwood Barricade, Thorn Trap, Lantern Draught) and a threat that stalks the treeline. All art, names and fonts are original, made for this entry.
+The game is plain static files under `game/` (Canvas 2D, no library, no network request), played with keyboard and mouse, with a day/night cycle, health / hunger / lantern meters, a small inventory, gathering, crafting (Beacon Shrine, Moonwood Barricade, Thorn Trap, Lantern Draught) and a threat that stalks the treeline. All art and names are original, made for this entry. The two typefaces under `game/fonts/` are third-party URW fonts (Nimbus Sans and P052, copyright 2014 (URW)++ Design & Development), renamed for the game.
 
 ## Play it
 
