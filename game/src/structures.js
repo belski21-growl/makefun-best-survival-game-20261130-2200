@@ -93,7 +93,7 @@ export class Structures {
 
       if (it.type === 'snare' && it.armed) {
         const d = Math.hypot(hollow.x - it.x, hollow.y - it.y);
-        if (d < 40 && hollow.state !== 'stagger') {
+        if (d < 40 && hollow.state !== 'stagger' && hollow.hp > 0) {
           it.armed = false;
           it.flash = 1;
           hollow.stagger(3.6);

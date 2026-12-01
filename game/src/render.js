@@ -1,7 +1,7 @@
 // Scene assembly: ground, depth-sorted objects, the two characters, screen-space
 // lighting, additive particles and fog. This file owns draw order, nothing else.
 
-import { PALETTE, VIEW, clamp } from './config.js';
+import { PALETTE, VIEW, TAU, clamp, lerp } from './config.js';
 import { makeRng } from './random.js';
 
 export class Scene {
@@ -25,6 +25,7 @@ export class Scene {
     this.emberTimer = 0;
     this.wispTimer = 0;
     this.floaters = [];
+    this.presence = 0; // look/sound proximity to the Hollow, 0..1
   }
 
   addFloater(x, y, text, color = '255,236,196') {
@@ -39,6 +40,18 @@ export class Scene {
 
   update(dt, t) {
     if (this.run) this.ambient = this.run.darkness;
+
+    // Proximity presence: purely visual/audio, shared by fog, vignette and the
+    // heartbeat. It never changes the Hollow's state machine.
+    const h = this.hollow;
+    const p = this.player;
+    if (h && p) {
+      const d = Math.hypot(h.x - p.x, h.y - p.y);
+      const near = clamp(1 - d / 920, 0, 1);
+      const hunt = ['chase', 'windup', 'lunge', 'smash'].includes(h.state) ? 0.16 : 0;
+      const target = clamp(Math.pow(near, 1.35) * 0.94 + hunt, 0, 1);
+      this.presence = lerp(this.presence, target, 1 - Math.pow(0.12, Math.max(0.001, dt)));
+    }
     for (const f of this.floaters) {
       f.life -= dt;
       f.y -= dt * 18;
@@ -150,8 +163,12 @@ export class Scene {
       }
     }
     if (w.ruins) lights.push({ x: w.ruins.x, y: w.ruins.y + 30, r: 160, strength: 0.36, warm: false, color: '80,220,205' });
-    lights.push({ x: h.x + (h.dir > 0 ? 28 : -28), y: h.y - 104, r: 96, strength: 0.45, warm: true, color: '255,150,60' });
-    lights.push({ x: h.x + (h.dir > 0 ? 46 : -46), y: h.y - 76, r: 46, strength: 0.25, warm: true, color: '255,170,80' });
+    // Antler heat: a wide amber well that lights the ground and cuts through
+    // the veil, and two red eye lights that announce the head before the body.
+    const pres = this.presence || 0;
+    lights.push({ x: h.x + (h.dir > 0 ? 30 : -30) * h.scale, y: h.y - 112 * h.scale, r: 150, strength: 0.62 + 0.18 * pres, warm: true, color: '255,150,60', bloom: 0.42 });
+    lights.push({ x: h.x + (h.dir > 0 ? 44 : -44) * h.scale, y: h.y - 78 * h.scale, r: 70, strength: 0.34, warm: true, color: '255,120,50', bloom: 0.5 });
+    lights.push({ x: h.x + (h.dir > 0 ? 66 : -66) * h.scale, y: h.y - 76 * h.scale, r: 38, strength: 0.30 + 0.16 * pres, warm: false, color: '255,42,28', bloom: 0.7 });
     return lights;
   }
 
@@ -193,8 +210,9 @@ export class Scene {
       this.structures.drawGhost(ctx, this.ghost.recipe, this.ghost.x, this.ghost.y, this.ghost.valid, t);
     }
 
-    lighting.draw(ctx, w, h, camera, this._lights(), this.ambient, t);
-    if (this.run) lighting.drawTint(ctx, w, h, this.run, t);
+    // The Hollow's antler heat also punches a warm hole in the light veil.
+    lighting.draw(ctx, w, h, camera, this._lights(), this.ambient, t, dpr);
+    if (this.run) lighting.drawTint(ctx, w, h, this.run, t, dpr);
 
     // Additive particles stay bright over the light veil.
     ctx.save();
@@ -220,10 +238,73 @@ export class Scene {
       ctx.restore();
     }
 
-    // Fog is screen-space and very low contrast.
+    // Fog is screen-space. Around the Hollow it thickens into a slow halo.
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    lighting.drawFog(ctx, w, h, t);
+    const hs = camera.worldToScreen(hollow.x, hollow.y - 60, w, h);
+    lighting.drawFog(ctx, w, h, t, dpr, this.presence, { x: hs.x, y: hs.y, zoom: camera.zoom });
+    this._drawPresence(ctx, dpr, t);
+    ctx.restore();
+  }
+
+  /**
+   * Final screen-space presence layer, drawn after the fog so nothing washes it
+   * out: the closer the stag, the harder the edges close in, and the two red
+   * eyes plus the cracked amber crown stay legible through the murk.
+   */
+  _drawPresence(ctx, dpr, t) {
+    const p = this.presence;
+    const { w, h, camera, hollow } = this;
+    if (p <= 0.015) return;
+
+    // 1. The dark closes in from the corners as it approaches.
+    const vg = ctx.createRadialGradient(w * 0.5, h * 0.47, h * 0.30, w * 0.5, h * 0.5, Math.max(w, h) * 0.70);
+    vg.addColorStop(0, 'rgba(3,1,6,0)');
+    vg.addColorStop(0.62, `rgba(3,1,6,${0.10 * p})`);
+    vg.addColorStop(1, `rgba(2,0,4,${0.62 * p})`);
+    ctx.fillStyle = vg;
+    ctx.fillRect(0, 0, w, h);
+
+    const s = hollow.scale;
+    const z = camera.zoom;
+    const eyeL = camera.worldToScreen(hollow.x + hollow.dir * 66 * s, hollow.y - 76 * s, w, h);
+    const eyeR = camera.worldToScreen(hollow.x + hollow.dir * 58 * s, hollow.y - 75 * s, w, h);
+    if (eyeL.x < -80 || eyeL.x > w + 80 || eyeL.y < -80 || eyeL.y > h + 80) return;
+
+    const breath = 0.82 + 0.18 * Math.sin(t * 2.2);
+
+    // 2. Red eye bloom, additive and warm, unaffected by fog or the veil.
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const e of [eyeL, eyeR]) {
+      const r = (11 + 15 * p) * z;
+      const g = ctx.createRadialGradient(e.x, e.y, 0, e.x, e.y, r);
+      g.addColorStop(0, `rgba(255,74,46,${(0.42 + 0.20 * p) * breath})`);
+      g.addColorStop(0.32, `rgba(225,20,14,${(0.20 + 0.12 * p) * breath})`);
+      g.addColorStop(1, 'rgba(120,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(e.x, e.y, r, 0, TAU);
+      ctx.fill();
+      // A hard little core so the point survives any fog band.
+      ctx.fillStyle = `rgba(255,196,176,${0.55 * breath})`;
+      ctx.beginPath();
+      ctx.arc(e.x, e.y, 1.6 * z, 0, TAU);
+      ctx.fill();
+    }
+
+    // 3. The cracked crown glows through the mist in front of it.
+    const crown = camera.worldToScreen(hollow.x + hollow.dir * 40 * s, hollow.y - 122 * s, w, h);
+    const cr = 58 * z;
+    const cg = ctx.createRadialGradient(crown.x, crown.y, 0, crown.x, crown.y, cr);
+    const cp = 0.5 + 0.5 * Math.sin(t * 1.7 + 0.8);
+    cg.addColorStop(0, `rgba(255,170,80,${0.10 + 0.06 * cp})`);
+    cg.addColorStop(0.45, `rgba(220,110,40,${0.05 + 0.03 * cp})`);
+    cg.addColorStop(1, 'rgba(120,40,10,0)');
+    ctx.fillStyle = cg;
+    ctx.beginPath();
+    ctx.arc(crown.x, crown.y, cr, 0, TAU);
+    ctx.fill();
     ctx.restore();
   }
 }

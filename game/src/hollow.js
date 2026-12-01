@@ -16,7 +16,11 @@ export class Hollow {
     this.stateTime = 0;
     this.phase = 0;
     this.time = 0;
-    this.scale = 1.02;
+    // 25% larger than the original stag: at this size its shadow and antlers
+    // own the frame, so the eyes and crown read before anything else.
+    this.scale = 1.28;
+    this.presence = 0; // 0 far .. 1 breathing down the Keeper's neck
+    this.eyeGlow = 0;
     this.breathe = 0;
     this.headTurn = 0;
     this.gait = 0;
@@ -28,6 +32,7 @@ export class Hollow {
     this.maxHp = 130;
     this.attackGlow = 0;
     this.staggerTime = 0;
+    this.downed = false;
     this.hitFlash = 0;
     this.waypoint = 0;
     this.waypoints = [
@@ -108,6 +113,12 @@ export class Hollow {
     const dx = player.x - this.x;
     const dy = player.y - this.y;
     const dist = Math.hypot(dx, dy);
+    // Presence is a look-and-sound value, never a state: the closer it gets, the
+    // thicker the fog, the darker the screen edges, the faster the heartbeat.
+    const nearness = clamp(1 - dist / 920, 0, 1);
+    const hunting = ['chase', 'windup', 'lunge', 'smash'].includes(this.state) ? 0.16 : 0;
+    const presenceTarget = clamp(Math.pow(nearness, 1.35) * 0.94 + hunting, 0, 1);
+    this.presence = lerp(this.presence, presenceTarget, 1 - Math.pow(0.12, dt));
     if (Math.abs(dx) > 6) this.dir = dx < 0 ? -1 : 1;
     this.headTurn = lerp(this.headTurn, clamp(Math.atan2(dy, Math.abs(dx)) * 0.35, -0.2, 0.2), 1 - Math.pow(0.02, dt));
 
@@ -132,11 +143,11 @@ export class Hollow {
     switch (this.state) {
       case 'patrol': {
         const wp = this.waypoints[this.waypoint];
-        const moved = this._moveToward(wp.x, wp.y, night ? 42 : 30, dt, world, structures);
+        const moved = this._moveToward(wp.x, wp.y, night ? 30 : 22, dt, world, structures);
         if (!moved) this.waypoint = (this.waypoint + 1) % this.waypoints.length;
         if (night && dist < 900) {
-          // Drift toward the Keeper's side of the wood.
-          this._moveToward(player.x, player.y, 34, dt, world, structures);
+          // Drift toward the Keeper's side of the wood. Slow, and never bored.
+          this._moveToward(player.x, player.y, 26, dt, world, structures);
         }
         if (sees) {
           this._setState(night ? 'chase' : 'stalk');
@@ -148,7 +159,7 @@ export class Hollow {
         break;
       }
       case 'stalk': {
-        const moved = this._moveToward(player.x, player.y, 46, dt, world, structures);
+        const moved = this._moveToward(player.x, player.y, 34, dt, world, structures);
         if (!moved && this.stateTime > 1.2) this._setState('patrol');
         if (!sees && dist > sense * 1.4) this._setState('patrol');
         if (night) this._setState('chase');
@@ -158,7 +169,7 @@ export class Hollow {
       case 'chase': {
         this.alert = lerp(this.alert, 1, 1 - Math.pow(0.05, dt));
         const target = sees ? player : this.lastKnown;
-        const moved = this._moveToward(target.x, target.y, night ? 138 : 96, dt, world, structures);
+        const moved = this._moveToward(target.x, target.y, night ? 108 : 78, dt, world, structures);
         if (this.blockedBy) {
           this._setState('smash');
           this.smashTimer = 0;
@@ -249,16 +260,28 @@ export class Hollow {
         const awayX = this.x + (this.x - player.x);
         const awayY = this.y + (this.y - player.y);
         this._moveToward(awayX, awayY, 170, dt, world, structures);
-        if (this.stateTime > 1.6) this._setState('patrol');
+        if (this.stateTime > 1.6) {
+          // A driven-off Hollow licks its wounds in the trees and comes back
+          // diminished. It can be downed again, but never loops in place.
+          if (this.downed) {
+            this.downed = false;
+            this.hp = Math.round(this.maxHp * 0.6);
+            this.noticed = false;
+          }
+          this._setState('patrol');
+        }
         break;
       }
       default:
         this._setState('patrol');
     }
 
-    // It never truly dies, but enough fire sends it back into the trees.
-    if (this.hp <= 0 && this.state !== 'flee') {
-      this.stagger(0.1);
+    // It never truly dies, but enough fire sends it back into the trees. This
+    // fires exactly once per downing: otherwise the 0.1s stagger below would be
+    // re-armed every frame and the Hollow would never leave the reeling state.
+    if (this.hp <= 0 && !this.downed) {
+      this.downed = true;
+      this.stagger(2.4);
       if (run) run.emit('The Hollow dissolves into the dark.', 'good');
     }
 
@@ -286,6 +309,7 @@ export class Hollow {
     const sway = Math.sin(this.phase * 0.8) * 0.6;
 
     this._drawAura(ctx, t);
+    this._drawAntlerHalo(ctx, t);
 
     // Far legs first, then the torso, then the near legs.
     this._drawLeg(ctx, 42, -4, -2, 0.72, t, 2.1, true);
@@ -369,10 +393,12 @@ export class Hollow {
 
   _drawBody(ctx, t, b, sway) {
     const g = ctx.createLinearGradient(0, -62, 0, -18);
-    g.addColorStop(0, '#403052');
-    g.addColorStop(0.36, '#2e2142');
-    g.addColorStop(0.72, '#1d142b');
-    g.addColorStop(1, '#120c1a');
+    // Near-black hide: only the very top edge catches a cold rim, so the stag
+    // reads as a hole cut out of the dusk rather than a violet animal.
+    g.addColorStop(0, '#2b2039');
+    g.addColorStop(0.34, '#170f22');
+    g.addColorStop(0.7, '#0a0710');
+    g.addColorStop(1, '#030205');
     ctx.fillStyle = g;
     ctx.beginPath();
     // A long deer torso: rump, back, withers, chest, belly, haunch.
@@ -388,13 +414,13 @@ export class Hollow {
     ctx.quadraticCurveTo(-53, -27, -50, -34);
     ctx.closePath();
     ctx.fill();
-    // A pale violet rim reads the silhouette against the dark.
-    ctx.strokeStyle = 'rgba(168,128,224,0.52)';
-    ctx.lineWidth = 1.5;
+    // The body's rim is almost gone; the antlers carry the only warm edge.
+    ctx.strokeStyle = 'rgba(126,108,160,0.20)';
+    ctx.lineWidth = 1.1;
     ctx.stroke();
 
     // Shoulder and haunch masses.
-    ctx.fillStyle = '#38294f';
+    ctx.fillStyle = '#1b1227';
     ctx.beginPath();
     ctx.ellipse(28, -42, 14, 16, -0.18, 0, TAU);
     ctx.fill();
@@ -403,7 +429,7 @@ export class Hollow {
     ctx.fill();
 
     // Ribs.
-    ctx.strokeStyle = 'rgba(128,88,178,0.30)';
+    ctx.strokeStyle = 'rgba(104,78,138,0.20)';
     ctx.lineWidth = 1.2;
     for (let i = 0; i < 5; i++) {
       const x = 16 - i * 9;
@@ -413,7 +439,7 @@ export class Hollow {
       ctx.stroke();
     }
     // Spine highlight.
-    ctx.strokeStyle = 'rgba(160,115,220,0.36)';
+    ctx.strokeStyle = 'rgba(170,130,200,0.22)';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     ctx.moveTo(-42, -53 + b);
@@ -430,7 +456,7 @@ export class Hollow {
     ctx.fill();
 
     // Spectral fur along the belly.
-    ctx.strokeStyle = 'rgba(112,76,164,0.42)';
+    ctx.strokeStyle = 'rgba(96,70,128,0.26)';
     ctx.lineWidth = 1.5;
     for (let i = 0; i < 9; i++) {
       const x = -36 + i * 8;
@@ -442,7 +468,7 @@ export class Hollow {
     }
 
     // Rump highlight.
-    ctx.strokeStyle = 'rgba(168,122,226,0.28)';
+    ctx.strokeStyle = 'rgba(150,118,190,0.16)';
     ctx.lineWidth = 1.3;
     ctx.beginPath();
     ctx.arc(-36, -42, 18, Math.PI * 0.85, Math.PI * 1.7);
@@ -451,9 +477,9 @@ export class Hollow {
 
   _drawNeck(ctx, t, b) {
     const g = ctx.createLinearGradient(30, -50, 62, -82);
-    g.addColorStop(0, '#2e2142');
-    g.addColorStop(0.55, '#3e2e58');
-    g.addColorStop(1, '#4c3a6c');
+    g.addColorStop(0, '#150e20');
+    g.addColorStop(0.55, '#221732');
+    g.addColorStop(1, '#2e2142');
     ctx.fillStyle = g;
     ctx.beginPath();
     ctx.moveTo(30, -50 + b);
@@ -465,7 +491,7 @@ export class Hollow {
     ctx.closePath();
     ctx.fill();
     // Neck mane wisps.
-    ctx.strokeStyle = 'rgba(150,105,205,0.45)';
+    ctx.strokeStyle = 'rgba(136,106,172,0.30)';
     ctx.lineWidth = 1.3;
     for (let i = 0; i < 6; i++) {
       const y = -54 - i * 4.5;
@@ -481,9 +507,9 @@ export class Hollow {
     ctx.translate(0, this.headTurn * 10);
     // Skull and muzzle, a long wedge rather than a sphere.
     const g = ctx.createLinearGradient(44, -84, 86, -64);
-    g.addColorStop(0, '#4e3a6e');
-    g.addColorStop(0.45, '#38264e');
-    g.addColorStop(1, '#1c1328');
+    g.addColorStop(0, '#2e2142');
+    g.addColorStop(0.45, '#181022');
+    g.addColorStop(1, '#070409');
     ctx.fillStyle = g;
     ctx.beginPath();
     ctx.moveTo(44, -82);
@@ -496,7 +522,7 @@ export class Hollow {
     ctx.closePath();
     ctx.fill();
     // Jaw.
-    ctx.fillStyle = '#251a34';
+    ctx.fillStyle = '#0e0917';
     ctx.beginPath();
     ctx.moveTo(52, -68);
     ctx.quadraticCurveTo(64, -59, 76, -63);
@@ -504,7 +530,7 @@ export class Hollow {
     ctx.quadraticCurveTo(50, -59, 52, -68);
     ctx.fill();
     // Muzzle highlight.
-    ctx.strokeStyle = 'rgba(196,155,240,0.50)';
+    ctx.strokeStyle = 'rgba(190,158,224,0.30)';
     ctx.lineWidth = 1.2;
     ctx.beginPath();
     ctx.moveTo(54, -83);
@@ -521,8 +547,8 @@ export class Hollow {
       ctx.translate(52 - side * 6, -82 + side * 2);
       ctx.rotate(-0.6 - side * 0.16);
       const eg = ctx.createLinearGradient(0, 0, 0, -26);
-      eg.addColorStop(0, '#3a2a52');
-      eg.addColorStop(1, '#1e142c');
+      eg.addColorStop(0, '#211730');
+      eg.addColorStop(1, '#0b0712');
       ctx.fillStyle = eg;
       ctx.beginPath();
       ctx.moveTo(0, 0);
@@ -530,7 +556,7 @@ export class Hollow {
       ctx.quadraticCurveTo(6.5, -15, 5.5, 0);
       ctx.closePath();
       ctx.fill();
-      ctx.strokeStyle = 'rgba(160,118,210,0.50)';
+      ctx.strokeStyle = 'rgba(150,118,184,0.30)';
       ctx.lineWidth = 1.0;
       ctx.beginPath();
       ctx.moveTo(0, -2);
@@ -543,26 +569,38 @@ export class Hollow {
 
   // ---------------------------------------------------------------- antlers
 
+  /** Antler heat drawn behind the body: a rust bloom in the fog that never
+   *  lifts the near-black hide. The cracks themselves are drawn on top. */
+  _drawAntlerHalo(ctx, t) {
+    const pulse = 0.62 + this.antlerPulse * 0.38 + Math.sin(t * 7.3) * 0.04;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const g = ctx.createRadialGradient(40, -110, 4, 40, -110, 104);
+    g.addColorStop(0, `rgba(255,156,64,${0.28 * pulse})`);
+    g.addColorStop(0.42, `rgba(206,96,32,${0.14 * pulse})`);
+    g.addColorStop(0.72, `rgba(120,44,14,${0.05 * pulse})`);
+    g.addColorStop(1, 'rgba(60,16,6,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.ellipse(40, -110, 104, 74, -0.35, 0, TAU);
+    ctx.fill();
+    const core = ctx.createRadialGradient(42, -112, 2, 42, -112, 44);
+    core.addColorStop(0, `rgba(255,226,164,${0.24 * pulse})`);
+    core.addColorStop(0.55, `rgba(255,150,60,${0.11 * pulse})`);
+    core.addColorStop(1, 'rgba(255,120,40,0)');
+    ctx.fillStyle = core;
+    ctx.beginPath();
+    ctx.ellipse(42, -112, 44, 34, -0.3, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+  }
+
   _drawAntlers(ctx, t, far) {
-    const pulse = 0.7 + this.antlerPulse * 0.3;
+    const pulse = 0.62 + this.antlerPulse * 0.38 + Math.sin(t * 7.3) * 0.04;
     const scale = far ? 0.86 : 1;
     const alpha = far ? 0.5 : 1;
     const offsetX = far ? -6 : 0;
     const offsetY = far ? -2 : 0;
-
-    if (!far) {
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      const g = ctx.createRadialGradient(40, -108, 4, 40, -108, 56);
-      g.addColorStop(0, `rgba(255,150,60,${0.30 * pulse})`);
-      g.addColorStop(0.5, `rgba(180,80,30,${0.14 * pulse})`);
-      g.addColorStop(1, 'rgba(80,20,10,0)');
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.ellipse(40, -108, 66, 46, -0.35, 0, TAU);
-      ctx.fill();
-      ctx.restore();
-    }
 
     ctx.save();
     ctx.translate(offsetX, offsetY);
@@ -591,6 +629,48 @@ export class Hollow {
         ];
 
     for (const beam of beams) this._drawBeam(ctx, beam.pts, beam.r, pulse, t);
+
+    // Molten fractures: bright, slowly breathing seams split the antler bone and
+    // light the fog around the crown.
+    if (!far) {
+      const cracks = [
+        [[60, -84], [53, -94], [57, -102], [46, -110], [40, -119], [30, -126], [23, -131]],
+        [[58, -88], [68, -93], [76, -96]],
+        [[55, -101], [63, -108], [72, -113]],
+        [[45, -111], [52, -118], [63, -126], [67, -129]],
+      ];
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      for (let ci = 0; ci < cracks.length; ci++) {
+        const pts = cracks[ci];
+        const flick = 0.72 + 0.28 * Math.sin(t * 5.1 + ci * 1.7) * Math.sin(t * 1.9 + ci);
+        // Wide soft heat.
+        ctx.strokeStyle = `rgba(255,138,52,${0.14 * pulse * flick})`;
+        ctx.lineWidth = 4.6;
+        ctx.beginPath();
+        for (let i = 0; i < pts.length; i++) {
+          const jx = Math.sin(t * 3 + i * 2.1 + ci) * 0.9;
+          const jy = Math.cos(t * 2.4 + i * 1.3 + ci) * 0.9;
+          if (i === 0) ctx.moveTo(pts[i][0] + jx, pts[i][1] + jy);
+          else ctx.lineTo(pts[i][0] + jx, pts[i][1] + jy);
+        }
+        ctx.stroke();
+        // The crack itself.
+        ctx.strokeStyle = `rgba(255,214,146,${0.70 * flick})`;
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        for (let i = 0; i < pts.length; i++) {
+          const jx = Math.sin(t * 3 + i * 2.1 + ci) * 0.9;
+          const jy = Math.cos(t * 2.4 + i * 1.3 + ci) * 0.9;
+          if (i === 0) ctx.moveTo(pts[i][0] + jx, pts[i][1] + jy);
+          else ctx.lineTo(pts[i][0] + jx, pts[i][1] + jy);
+        }
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
 
     // Fractured notches across the main beam.
     ctx.strokeStyle = 'rgba(30,10,4,0.78)';
@@ -669,7 +749,7 @@ export class Hollow {
       if (k > 0.4) {
         ctx.save();
         ctx.globalCompositeOperation = 'lighter';
-        ctx.globalAlpha = 0.10 * pulse;
+        ctx.globalAlpha = 0.07 * pulse;
         ctx.fillStyle = '#ffc25e';
         ctx.beginPath();
         ctx.arc(x, y, r * 2.2, 0, TAU);
@@ -701,8 +781,8 @@ export class Hollow {
     ctx.lineCap = 'round';
 
     const ug = ctx.createLinearGradient(hx, hy, kneeX, kneeY);
-    ug.addColorStop(0, far ? '#2a1e3a' : '#44305e');
-    ug.addColorStop(1, '#1c1328');
+    ug.addColorStop(0, far ? '#170f22' : '#251a34');
+    ug.addColorStop(1, '#0a0710');
     ctx.strokeStyle = ug;
     ctx.lineWidth = 10.5 * scale;
     ctx.beginPath();
@@ -710,7 +790,7 @@ export class Hollow {
     ctx.quadraticCurveTo((hx + kneeX) / 2 + 1, (hy + kneeY) / 2, kneeX, kneeY);
     ctx.stroke();
 
-    ctx.strokeStyle = far ? '#241a32' : '#33234a';
+    ctx.strokeStyle = far ? '#120c1a' : '#1c1328';
     ctx.lineWidth = 6.2 * scale;
     ctx.beginPath();
     ctx.moveTo(kneeX, kneeY);
@@ -751,14 +831,14 @@ export class Hollow {
     ctx.restore();
 
     // Knee highlight.
-    ctx.fillStyle = 'rgba(168,122,226,0.26)';
+    ctx.fillStyle = 'rgba(140,110,180,0.18)';
     ctx.beginPath();
     ctx.arc(kneeX, kneeY, 3.8 * scale, 0, TAU);
     ctx.fill();
 
     // Front rim on the near legs.
     if (!far) {
-      ctx.strokeStyle = 'rgba(180,136,240,0.36)';
+      ctx.strokeStyle = 'rgba(160,130,200,0.22)';
       ctx.lineWidth = 1.2;
       ctx.beginPath();
       ctx.moveTo(kneeX + 2.4, kneeY + 2);
@@ -773,7 +853,7 @@ export class Hollow {
   _drawTail(ctx, t) {
     // A short solid tail, then the spectral strands.
     ctx.save();
-    ctx.fillStyle = '#2e2142';
+    ctx.fillStyle = '#150e20';
     ctx.beginPath();
     ctx.moveTo(-48, -42);
     ctx.quadraticCurveTo(-58, -48, -61, -58);
@@ -826,39 +906,63 @@ export class Hollow {
   // ---------------------------------------------------------------- eyes
 
   _drawEyes(ctx, t) {
-    const pulse = 0.72 + 0.28 * Math.sin(t * 2.3);
+    // The eyes are the first thing that exists in the dark: two hot red points
+    // with a bloom wide enough to read through fog and behind branches.
+    const pulse = 0.80 + 0.20 * Math.sin(t * 2.2) + 0.04 * Math.sin(t * 9.1);
     const eyes = [
-      { x: 66, y: -76, rx: 3.0, ry: 1.85, near: true },
-      { x: 59, y: -75, rx: 2.2, ry: 1.35, near: false },
+      { x: 66, y: -76, rx: 3.6, ry: 2.1, near: true },
+      { x: 58, y: -75, rx: 2.7, ry: 1.6, near: false },
     ];
     for (const e of eyes) {
-      ctx.fillStyle = 'rgba(4,2,7,0.9)';
+      // Sockets stay black so the red has an edge to sit against.
+      ctx.fillStyle = 'rgba(2,0,2,0.95)';
       ctx.beginPath();
-      ctx.ellipse(e.x, e.y, e.rx * 1.5, e.ry * 1.6, -0.15, 0, TAU);
+      ctx.ellipse(e.x, e.y, e.rx * 1.9, e.ry * 2.0, -0.15, 0, TAU);
       ctx.fill();
+
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
-      const g = ctx.createRadialGradient(e.x, e.y, 0, e.x, e.y, 15);
-      g.addColorStop(0, `rgba(255,242,200,${0.95 * pulse})`);
-      g.addColorStop(0.3, `rgba(255,160,70,${0.7 * pulse})`);
-      g.addColorStop(1, 'rgba(180,60,20,0)');
+      const glowR = e.near ? 18 : 14;
+      const g = ctx.createRadialGradient(e.x, e.y, 0, e.x, e.y, glowR);
+      g.addColorStop(0, `rgba(255,96,56,${0.78 * pulse})`);
+      g.addColorStop(0.22, `rgba(238,26,14,${0.72 * pulse})`);
+      g.addColorStop(0.55, `rgba(170,8,8,${0.30 * pulse})`);
+      g.addColorStop(1, 'rgba(120,0,0,0)');
       ctx.fillStyle = g;
       ctx.beginPath();
-      ctx.arc(e.x, e.y, 15, 0, TAU);
+      ctx.arc(e.x, e.y, glowR, 0, TAU);
       ctx.fill();
       ctx.restore();
-      ctx.fillStyle = e.near ? '#ffd078' : '#e6903c';
+
+      // Iris: saturated red, not amber.
+      const ig = ctx.createLinearGradient(e.x, e.y - e.ry, e.x, e.y + e.ry);
+      ig.addColorStop(0, '#ff6a4a');
+      ig.addColorStop(0.45, '#ff2116');
+      ig.addColorStop(1, '#9e0706');
+      ctx.fillStyle = ig;
       ctx.beginPath();
       ctx.ellipse(e.x, e.y, e.rx, e.ry, -0.15, 0, TAU);
       ctx.fill();
-      ctx.fillStyle = '#2a0d04';
+      // Slit pupil.
+      ctx.fillStyle = '#1c0302';
       ctx.beginPath();
-      ctx.ellipse(e.x + 0.2, e.y, e.rx * 0.28, e.ry * 0.75, -0.15, 0, TAU);
+      ctx.ellipse(e.x + 0.3, e.y, e.rx * 0.26, e.ry * 0.8, -0.15, 0, TAU);
       ctx.fill();
-      ctx.fillStyle = 'rgba(255,250,225,0.95)';
+      // Hot pinpoint.
+      ctx.fillStyle = 'rgba(255,236,224,0.98)';
       ctx.beginPath();
-      ctx.arc(e.x - e.rx * 0.35, e.y - e.ry * 0.3, 0.55, 0, TAU);
+      ctx.arc(e.x - e.rx * 0.32, e.y - e.ry * 0.32, 0.75, 0, TAU);
       ctx.fill();
+      // A faint red pinprick on the far eye keeps both points alive.
+      if (!e.near) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.fillStyle = `rgba(255,60,40,${0.45 * pulse})`;
+        ctx.beginPath();
+        ctx.arc(e.x, e.y, 4.5, 0, TAU);
+        ctx.fill();
+        ctx.restore();
+      }
     }
   }
 }

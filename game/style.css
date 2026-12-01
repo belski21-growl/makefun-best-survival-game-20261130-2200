@@ -744,6 +744,7 @@ html, body {
   inset: 0;
   pointer-events: none;
   opacity: 0;
+  z-index: 1;
   transition: opacity 0.6s ease;
   background: radial-gradient(ellipse at center, rgba(0,0,0,0) 52%, rgba(60, 8, 6, 0.55) 100%);
 }
@@ -760,12 +761,14 @@ html, body {
   inset: 0;
   pointer-events: none;
   opacity: 0;
+  z-index: 1;
   background:
     radial-gradient(ellipse at center, rgba(255, 60, 40, 0) 40%, rgba(210, 40, 26, 0.55) 100%);
   transition: opacity 0.08s linear;
 }
 
-.slot.empty { opacity: 0.55; }
+.slot.empty { opacity: 0.68; }
+.slot.empty .slot-count { opacity: 0.8; }
 .slot.bump .slot-count { animation: countBump 0.5s ease; }
 @keyframes countBump {
   0% { transform: scale(1); }
@@ -779,6 +782,11 @@ html, body {
   0%, 100% { filter: brightness(1); }
   50% { filter: brightness(1.55); }
 }
+
+/* HUD sits above the damage vignette and flash: the numbers must stay readable
+   at the exact moment the screen turns red. */
+.stats, .objective, .build, .location, .inventory, .prompt, .toast,
+.threat, .ritual, .controls { z-index: 3; }
 
 /* ---------------------------------------------------------------- screens */
 

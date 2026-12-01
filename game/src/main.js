@@ -12,6 +12,7 @@ import { Particles } from './particles.js';
 import { Lighting } from './lighting.js';
 import { Hud } from './hud.js';
 import { Scene } from './render.js';
+import { PresenceAudio } from './audio.js';
 import { Run, DUSK_LENGTH, NIGHT_LENGTH, SHRINE_TOTAL } from './state.js';
 import { Structures } from './structures.js';
 import { Interaction } from './interact.js';
@@ -37,6 +38,7 @@ camera.zoom = VIEW.scale;
 const particles = new Particles(680);
 const lighting = new Lighting();
 const hud = new Hud();
+const audio = new PresenceAudio();
 const scene = new Scene(ctx, canvas, world, player, hollow, camera, particles, lighting, structures, run);
 const interaction = new Interaction(world, structures, run);
 
@@ -59,6 +61,17 @@ function resize() {
   scene.resize(w, h, dpr);
 }
 
+/** Keep the view inside the world. The Ash Circle sits close to the south edge,
+ *  and an unclamped follow camera shows the map boundary as a hard rectangle. */
+function clampCamera() {
+  const halfW = w / (2 * camera.zoom);
+  const halfH = h / (2 * camera.zoom);
+  const minX = Math.min(halfW, world.w / 2);
+  const minY = Math.min(halfH, world.h / 2);
+  camera.x = clamp(camera.x, minX, Math.max(minX, world.w - halfW));
+  camera.y = clamp(camera.y, minY, Math.max(minY, world.h - halfH));
+}
+
 function formatTime(seconds) {
   const s = Math.max(0, Math.floor(seconds));
   return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
@@ -72,6 +85,7 @@ function startRun() {
   mode = 'play';
   hud.showTitle(false);
   hud.hideEnd();
+  audio.start();
   hud.toast('Gather ember, moonwood and resin. Raise the three beacons.', 'info', 4200);
 }
 
@@ -86,6 +100,7 @@ function finish(win) {
   mode = 'ended';
   run.status = win ? 'won' : 'lost';
   hud.setRitual(0);
+  audio.duck();
   hud.showEnd(win, { ...run.stats, shrinesLit: run.shrinesLit });
   if (win) {
     particles.burst('ember', world.ruins.x, world.ruins.y + 10, 60, { speed: 200, size: 2.4, life: 2.2 });
@@ -141,7 +156,7 @@ function selectRecipe(id) {
   }
   buildId = buildId === id ? null : id;
   hud.setBuildSelection(buildId);
-  if (buildId) hud.toast(`${recipe.name}: click the ground to place. Esc to cancel.`, 'info', 2000);
+  if (buildId) hud.toast(`${recipe.name}: click the ground to place. Esc to cancel, P to pause.`, 'info', 2200);
 }
 
 function ghostAt() {
@@ -236,7 +251,7 @@ function objectiveText() {
   if (run.status === 'won') return 'Dawn has come to the Duskwood.';
   if (run.shrinesLit >= SHRINE_TOTAL) return 'Carry the fire to the ruins and kindle the Dawn Signal.';
   if (run.isNight) return 'The Hollow is awake. Raise the beacons and survive.';
-  return 'Raise three shrines before the long night.';
+  return 'Raise three shrines before nightfall.';
 }
 
 function threatState() {
@@ -284,30 +299,52 @@ if (shot) {
   started = true;
   hud.showTitle(false);
   applyShot(shot, game);
+  clampCamera();
   updateHud();
 } else {
   hud.showTitle(true);
 }
 
+// One control scheme, no contradictions:
+//   Esc  cancel  — drops a pending build, or leaves the pause screen
+//   P    pause   — the only way in and out of the pause screen
+//   R    restart — from the pause screen or the end screen
 window.addEventListener('keydown', (e) => {
   const k = e.key;
+  const lower = k.toLowerCase();
   if (mode === 'title' && (k === 'Enter' || k === ' ')) {
     e.preventDefault();
     startRun();
     return;
   }
-  if (mode === 'ended' && (k === 'r' || k === 'R')) {
+  if (mode === 'ended' && lower === 'r') {
     restart();
     return;
   }
-  if (mode === 'paused' && k === 'Escape') {
-    mode = 'play';
-    hud.showPause(false);
+  if (mode === 'paused') {
+    if (lower === 'p' || k === 'Escape') {
+      mode = 'play';
+      audio.start();
+      hud.showPause(false);
+    } else if (lower === 'r') {
+      restart();
+    }
     return;
   }
   if (mode !== 'play' || photo) return;
   if (k === 'Escape') {
+    // The toast promises exactly this: Esc cancels the pending build.
+    if (buildId) {
+      buildId = null;
+      hud.setBuildSelection(null);
+      scene.ghost = null;
+      hud.toast('Build cancelled.', 'info', 1200);
+    }
+    return;
+  }
+  if (lower === 'p') {
     mode = 'paused';
+    audio.duck();
     hud.showPause(true);
     return;
   }
@@ -353,6 +390,15 @@ function frame(now) {
     structures.update(dt, { hollow, run, particles, camera });
     hollow.update(dt, player, world, { run, structures, particles, camera });
 
+    // Simulation events (nightfall, a downed Hollow, hunger warnings) reach the
+    // player through the same toast channel as direct actions.
+    if (run.events.length) {
+      for (const ev of run.events) {
+        hud.toast(ev.text, ev.tone === 'bad' ? 'warn' : ev.tone, ev.tone === 'bad' ? 3200 : 2600);
+      }
+      run.events.length = 0;
+    }
+
     // Shrine ignition eases in instead of snapping.
     for (const s of world.shrineSites) {
       if (s.lit && s.burn < 1) s.burn = Math.min(1, s.burn + dt * 1.6);
@@ -380,6 +426,7 @@ function frame(now) {
     const lookY = clamp((hollow.y - player.y) * 0.08, -50, 50) * pull;
     camera.follow(player, dt, { x: lookX, y: lookY });
     camera.zoom = lerp(camera.zoom, VIEW.scale * (1 + (1 - run.health / run.maxHealth) * 0.012), 0.05);
+    clampCamera();
   }
 
   player.lantern = run.lantern;
@@ -388,6 +435,7 @@ function frame(now) {
 
   scene.update(dt, elapsed);
   particles.update(dt);
+  if (active) audio.update(dt, scene.presence, hollow.state);
   scene.draw(elapsed);
 
   hudTimer -= dt;
@@ -409,6 +457,7 @@ document.fonts.ready.then(() => {
 
 window.__emberfall = {
   ...game,
+  audio,
   run,
   mode: () => mode,
   start: startRun,

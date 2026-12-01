@@ -48,7 +48,7 @@ export class Run {
       const t = clamp((this.elapsed - (DUSK_LENGTH - 30)) / 30, 0, 1);
       return 0.16 + t * t * 0.5;
     }
-    if (this.phase === 'night') return 0.9;
+    if (this.phase === 'night') return 0.86;
     return 0.26;
   }
 

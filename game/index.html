@@ -23,7 +23,7 @@
   <symbol id="i-dawn" viewBox="0 0 24 24"><path d="M4 18h16M12 3v4M5.6 7.6l2.8 2.8M18.4 7.6l-2.8 2.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M7.5 18a4.5 4.5 0 0 1 9 0z" fill="currentColor"/></symbol>
   <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 4h3v16H8zM13 4h3v16h-3z" fill="currentColor"/></symbol>
 </svg>
-<canvas id="game" aria-label="Emberfall: The Last Lantern. A top-down survival game in a dark forest. Move with WASD, gather with E, build with 1 to 3, eat with C, flare with F, roll with Space."></canvas>
+<canvas id="game" aria-label="Emberfall: The Last Lantern. A top-down survival game in a dark forest. Move with WASD, gather with E, build with 1 to 3, eat with C, flare with F, roll with Space, pause with P."></canvas>
 <div id="ui">
   <div id="location" class="location" aria-hidden="true">
     <span class="location-kicker">EMBERFALL</span>
@@ -113,7 +113,7 @@
       <span class="slot-count" id="count-resin">0</span>
     </div>
   </section>
-  <div class="controls" aria-hidden="true"><span>WASD</span> move <span>E</span> gather <span>1–3</span> build <span>C</span> eat <span>F</span> flare <span>SPACE</span> roll <span>ESC</span> pause</div>
+  <div class="controls" aria-hidden="true"><span>WASD</span> move <span>E</span> gather <span>1–3</span> build <span>C</span> eat <span>F</span> flare <span>SPACE</span> roll <span>ESC</span> cancel <span>P</span> pause</div>
   <div id="vignette" class="vignette" aria-hidden="true"></div>
   <div id="flash" class="flash" aria-hidden="true"></div>
 </div>
@@ -147,7 +147,7 @@
   <div class="screen-inner">
     <p class="end-kicker">PAUSED</p>
     <h1>The watch holds</h1>
-    <p class="title-line">Press <b>ESC</b> to return, or <b>R</b> to start the night over.</p>
+    <p class="title-line">Press <b>P</b> to return, or <b>R</b> to start the night over.</p>
   </div>
 </div>
 
